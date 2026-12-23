@@ -1,0 +1,194 @@
+import VirtualTree.Graph.Basic
+import Mathlib
+
+/-!
+# Walk
+
+A walk from u to v is a sequence of vertices (u1, ..., uK)
+such that u1 = u, uK = v, and such that for all i, there
+is an edge from ui to u(i+1).
+-/
+
+set_option linter.style.emptyLine false
+
+namespace VirtualTree
+
+-- Inductive definition of a walk
+inductive Walk (G : Digraph V) : V → V → Type _
+  | nil (u : V) : Walk G u u
+  | cons {u v w : V} (h : G.Adj u v) (p : Walk G v w) : Walk G u w
+
+-- The support of a walk is defined as the sequence
+--   (u1, ..., uK) of the walk.
+def Walk.support {G : Digraph V} {u v : V} : Walk G u v → List V
+  | .nil _ => [u]
+  | .cons _ p => u :: p.support
+
+-- A walk is a path if and only if the vertices in the
+--   sequence have no duplicates.
+def Walk.IsPath {G : Digraph V} {u v : V} (p : Walk G u v) : Prop :=
+  p.support.Nodup
+
+-- The length of the walk (u1, ..., uK) is (K - 1)
+def Walk.length {G : Digraph V} {u v : V} : Walk G u v → ℕ
+  | .nil _ => 0
+  | .cons _ p => p.length + 1
+
+-- Get the subwalk at index i
+def Walk.subwalk {G : Digraph V} {u v : V} :
+  (p : Walk G u v) → (n : Fin p.support.length) → Walk G p.support[n] v
+  | .nil x, ⟨0, _⟩ =>
+    .nil x
+  | .nil _, ⟨_ + 1, h⟩ =>
+    absurd h (by simp [Walk.support])
+  | .cons e p, ⟨0, _⟩ => .cons e p
+  | .cons _ p, ⟨k + 1, h⟩ =>
+    p.subwalk ⟨k, Nat.lt_of_succ_lt_succ h⟩
+
+-- The subwalk starting at index i has length L-i
+theorem Walk.length_subwalk {G : Digraph V} {u v : V} :
+    (p : Walk G u v) → (n : Fin p.support.length) → (p.subwalk n).length + n.val = p.length
+  | .nil x, ⟨0, _⟩ => by
+    simp [Walk.subwalk]
+    rfl
+  | .nil _, ⟨_ + 1, h⟩ =>
+    absurd h (by simp [Walk.support])
+  | .cons e p, ⟨0, _⟩ => by
+    simp [Walk.subwalk]
+    rfl
+  | .cons _ p, ⟨k + 1, h⟩ => by
+    have ih := p.length_subwalk ⟨k, Nat.lt_of_succ_lt_succ h⟩
+    exact congrArg (· + 1) ih
+
+-- Copy a walk, changing its starting vertex
+def Walk.copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h : a = b) : Walk G b w :=
+  h ▸ q
+
+-- Copy a walk, changing its ending vertex
+def Walk.copy_end {G : Digraph V} {a b w : V} (q : Walk G w a) (h : a = b) : Walk G w b :=
+  h ▸ q
+
+-- A copy with starting vertex changed has the same length
+theorem Walk.length_copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h : a = b) :
+    (q.copy_start h).length = q.length := by
+  subst h; rfl
+
+-- A copy with ending vertex has the same length
+theorem Walk.length_copy_end {G : Digraph V} {a b w : V} (q : Walk G w a) (h : a = b) :
+    (q.copy_end h).length = q.length := by
+  subst h; rfl
+
+-- Extract indices of duplicate nodes on path
+theorem Walk.exists_duplicate {G : Digraph V} {u v : V} (p : Walk G u v)
+    (hp : ¬ p.IsPath) : ∃ a b, p.support.get a = p.support.get b ∧ a < b := by
+  -- Extract default indices from path
+  unfold Walk.IsPath at hp
+  rw [List.nodup_iff_injective_get, Function.not_injective_iff] at hp
+  let ⟨a, b, heq, hne⟩ := hp
+  -- Order indices such that a < b without loss of generalization
+  wlog h_a_lt_b : a < b generalizing a b
+  · classical
+    rw [← Fin.not_le] at h_a_lt_b
+    rw [Classical.not_not] at h_a_lt_b
+    have h_b_le_a := Fin.lt_or_eq_of_le h_a_lt_b
+    rcases h_b_le_a
+    · rename_i h_b_lt_a
+      exact this b a heq.symm hne.symm h_b_lt_a
+    · rename_i h_b_eq_a
+      rw [h_b_eq_a] at hne
+      trivial
+  · exact ⟨a, b, heq, h_a_lt_b⟩
+
+-- For a given walk that isn't a path, there exists a shorter walk
+theorem Walk.exists_shorter {G : Digraph V} {u v : V} (p : Walk G u v)
+    (hp : ¬ p.IsPath) : ∃ q : Walk G u v, q.length < p.length := by
+  induction p with
+  | nil u =>
+    -- A walk of length 0 is always a path, so it is absurd
+    simp [Walk.IsPath, Walk.support] at hp
+  | cons h p ih =>
+    rename_i u v w
+
+    -- Extract indices of duplicates
+    have ⟨a, b, heq, hlt⟩ := (cons h p).exists_duplicate hp
+
+    match a with
+    | ⟨d + 1, hd⟩ =>
+      -- If the duplicates appear at a non zero position
+      --   It must hold that p isn't a path.
+      have subPath_isntPath : ¬ p.IsPath := by
+        unfold Walk.IsPath
+        rw [List.nodup_iff_injective_get, Function.not_injective_iff]
+
+        let ⟨vb, hb⟩ := b
+        have hvb_geq_one : vb ≥ 1 := by
+          rw [← Fin.val_fin_lt] at hlt
+          simp at hlt
+          omega
+
+        -- Use (a - 1, b - 1)
+        refine ⟨⟨d, ?_⟩, ⟨⟨vb - 1, ?_⟩, ⟨?_, ?_⟩⟩⟩
+        · simp [Walk.support] at hd
+          trivial
+        · simp [Walk.support] at hb
+          omega
+        · simp [Walk.support] at heq
+          simp [heq]
+          obtain ⟨k, rfl⟩ : ∃ k, vb = k + 1 := ⟨vb - 1, by omega⟩
+          simp
+        · rw [← Fin.val_fin_lt] at hlt
+          simp at hlt
+          simp
+          omega
+
+      -- Obtain a subpath from v to w
+      have ⟨subq, hsubq⟩ := ih subPath_isntPath
+      -- Reconstruct a subpath from u to w
+      let q := Walk.cons h subq
+
+      -- Show that q.length < p.length
+      refine ⟨q, ?_⟩
+      unfold q
+
+      simp [Walk.length, hsubq]
+
+    | ⟨0, _⟩ =>
+      simp only [Walk.support] at heq
+
+      let heq' : u = (u :: p.support)[b] := heq
+
+      let q := (cons h p).subwalk b
+      let q' : Walk G u w := q.copy_start heq'.symm
+
+      refine ⟨q', ?_⟩
+
+      let hqlen := q.length_copy_start heq'.symm
+      simp only [q', hqlen]
+
+      let h_q_length : q.length + b = (cons h p).length := by
+        unfold q
+        simp [Walk.length_subwalk]
+
+      omega
+
+-- If there is a walk from u to v, then there exists
+--   a path from u to v.
+theorem Walk.exists_isPath {G : Digraph V} {u v : V} (p : Walk G u v)
+  : ∃ (p' : Walk G u v), p'.IsPath
+  := by
+    generalize h_length : p.length = n
+    -- Prove existence of path by strong induction
+    --   over path length.
+    induction n using Nat.strongRecOn generalizing p with
+    | ind n ih =>
+      by_cases hp : p.IsPath
+      · -- If p is already a path, then trivial
+        exact ⟨p, hp⟩
+      · -- If p isn't a path, then there exists a
+        --   shorter path. Use strong induction on
+        --   that shorter path.
+        obtain ⟨q, hq⟩ := p.exists_shorter hp
+        rw [h_length] at hq
+        exact ih q.length hq q rfl
+
+end VirtualTree
