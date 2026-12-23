@@ -10,6 +10,8 @@ is an edge from ui to u(i+1).
 -/
 
 set_option linter.style.emptyLine false
+set_option linter.style.setOption false
+set_option linter.flexible false
 
 namespace VirtualTree
 
@@ -93,6 +95,71 @@ theorem Walk.support_subwalk {G : Digraph V} {u v : V}
       simp [Walk.support]
       grind
 
+-- Concatenate two walks
+def Walk.concat {G : Digraph V} {u v w : V} :
+  (p : Walk G u v) → (q : Walk G v w) → Walk G u w
+  | .nil x, q => q
+  | .cons e p, q =>
+    .cons e (Walk.concat p q)
+
+-- Length of concatenation
+theorem Walk.length_concat {G : Digraph V} {u v w : V}
+  (p : Walk G u v) (q : Walk G v w) : (p.concat q).length = p.length + q.length := by
+  induction p with
+  | nil x =>
+    simp [Walk.concat, Walk.length]
+  | cons e p ih =>
+    simp [Walk.concat, Walk.length]
+    simp [ih]
+    omega
+
+-- Support of concatenation
+theorem Walk.support_concat {G : Digraph V} {u v w : V}
+  (p : Walk G u v) (q : Walk G v w) : (p.concat q).support = p.support ++ q.support.tail := by
+  induction p with
+  | nil x =>
+    simp [Walk.concat, Walk.support]
+    match q with
+    | nil y => simp [Walk.support]
+    | cons h p => simp [Walk.support]
+  | cons h p ih =>
+    simp [Walk.concat, Walk.support]
+    exact ih q
+
+-- Is path of concatenation
+theorem Walk.isPath_concat {G : Digraph V} {u v w : V}
+    (p : Walk G u v) (hp : p.IsPath)
+    (q : Walk G v w) (hq : q.IsPath)
+    (hsup : ∀ (x : V), x ∈ p.support → x ∈ q.support → x = v)
+  : (p.concat q).IsPath := by
+  simp [IsPath]
+  rw [(Walk.support_concat p q)]
+
+  -- Check the three cases
+  --   Both in p.support => distinct by p.IsPath
+  --   Both in q.support.tail => distinct by q.IsPath
+  --   Remains to show when in both p.support and q.support.tail
+  refine List.Nodup.append hp hq.tail ?_
+  intro x hxp hxqt
+  have hxq : x ∈ q.support := by
+    match q with
+    | nil u => simp [Walk.support] at hxqt
+    | cons h p =>
+      simp [Walk.support] at hxqt
+      simp [Walk.support]
+      exact Or.inr hxqt
+
+  have hx : x = v := hsup x hxp hxq
+  simp [Walk.IsPath] at hq
+  match q with
+    | nil u => simp [Walk.support] at hxqt
+    | cons h p =>
+      simp [Walk.support] at hq
+      simp [Walk.support] at hxqt
+      subst x
+      let ⟨hxqf, _⟩ := hq
+      trivial
+
 -- Copy a walk, changing its starting vertex
 def Walk.copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h : a = b) : Walk G b w :=
   h ▸ q
@@ -108,7 +175,7 @@ theorem Walk.length_copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h :
 
 -- The support of a copy start is the same support
 theorem Walk.support_copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h : a = b) :
-  ∀ x ∈ (q.copy_start h).support, x ∈ q.support := by
+  (q.copy_start h).support = q.support := by
   subst h; simp [Walk.copy_start]
 
 -- A copy with ending vertex has the same length
@@ -118,7 +185,7 @@ theorem Walk.length_copy_end {G : Digraph V} {a b w : V} (q : Walk G w a) (h : a
 
 -- The support of a copy end is the same support
 theorem Walk.support_copy_end {G : Digraph V} {a b w : V} (q : Walk G w a) (h : a = b) :
-  ∀ x ∈ (q.copy_end h).support, x ∈ q.support := by
+  (q.copy_end h).support = q.support := by
   subst h; simp [Walk.copy_end]
 
 -- Extract indices of duplicate nodes on path
@@ -225,8 +292,9 @@ theorem Walk.exists_shorter {G : Digraph V} {u v : V} (p : Walk G u v)
       constructor
       · omega
       · intro x hx
-        simp only [Walk.support] at hx
-        let hxq := Walk.support_copy_start q heq'.symm x hx
+        have hxq : x ∈ q.support := by
+          rw [← Walk.support_copy_start q heq'.symm]
+          exact hx
         exact Walk.support_subwalk (cons h p) b x hxq
 
 -- If there is a walk from u to v, then there exists
@@ -258,5 +326,45 @@ theorem Walk.exists_isPath {G : Digraph V} {u v : V} (p : Walk G u v)
           exact hqs x hqx
 
         exact ⟨r, hr, hrs⟩
+
+-- The starting node is part of the support of a walk
+theorem Walk.start_in_support {G : Digraph V} {u v : V} (p : Walk G u v)
+  : u ∈ p.support := by
+  match p with
+  | nil _ => simp [Walk.support]
+  | cons _ _ => simp [Walk.support]
+
+-- The ending node is part of the support of a walk
+theorem Walk.end_in_support {G : Digraph V} {u v : V} (p : Walk G u v)
+  : v ∈ p.support := by
+  induction p with
+  | nil x => simp [Walk.support]
+  | cons h p ih =>
+    rename_i u v w
+    simp [Walk.support]
+    grind
+
+-- For a given walk such that the starting node isn't in a set and the ending
+-- node is part of that set, then there exists an edge x y such that x
+-- and y appear on the walk, and x isn't in the set and y is in the set.
+theorem Walk.exists_boundary_edge {G : Digraph V} {u v : V} (p : Walk G u v)
+  (S : Set V) (hu : u ∉ S) (hv : v ∈ S) :
+  ∃ x ∉ S, ∃ y ∈ S, G.Adj x y ∧ x ∈ p.support ∧ y ∈ p.support := by
+  induction p with
+  | nil x => trivial
+  | cons h p ih =>
+    rename_i u v w
+    by_cases h_v_in_S : v ∈ S
+    · refine ⟨u, hu, v, h_v_in_S, h, ?_, ?_⟩
+      · simp [Walk.support]
+      · have v_in_psupport := Walk.start_in_support p
+        simp [Walk.support]
+        grind
+    · let ⟨x, xnotS, y, yinS, xtoy, xins, yins⟩ := ih h_v_in_S hv
+      refine ⟨x, xnotS, y, yinS, xtoy, ?_, ?_⟩
+      · simp [Walk.support]
+        grind
+      · simp [Walk.support]
+        grind
 
 end VirtualTree
