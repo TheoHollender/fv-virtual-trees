@@ -60,6 +60,39 @@ theorem Walk.length_subwalk {G : Digraph V} {u v : V} :
     have ih := p.length_subwalk ⟨k, Nat.lt_of_succ_lt_succ h⟩
     exact congrArg (· + 1) ih
 
+-- A subwalk starting at index i has a subset of the support
+--   of the original walk.
+theorem Walk.support_subwalk {G : Digraph V} {u v : V}
+  (p : Walk G u v) (n : Fin p.support.length)
+    : ∀ x ∈ (p.subwalk n).support, x ∈ p.support := by
+  induction p with
+  | nil u =>
+    match n with
+    | ⟨0, _⟩ =>
+      intro x hx
+      simp [Walk.support, Walk.subwalk] at *
+      grind
+    | ⟨d + 1, hd⟩ =>
+      simp [Walk.support, List.length] at hd
+  | cons h p ih =>
+    match n with
+    | ⟨0, _⟩ =>
+      intro x hx
+      simp [Walk.support, Walk.subwalk] at *
+      grind
+    | ⟨d + 1, hd⟩ =>
+      intro x hx
+      have hd2 : d < p.support.length := by
+        rw [Walk.support, List.length] at hd
+        omega
+      have hx2 : x ∈ (p.subwalk ⟨d, hd2⟩).support := by
+        simp only [Fin.getElem_fin] at hx
+        exact hx
+      have hxp : x ∈ p.support := by
+        exact ih ⟨d, hd2⟩ x hx2
+      simp [Walk.support]
+      grind
+
 -- Copy a walk, changing its starting vertex
 def Walk.copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h : a = b) : Walk G b w :=
   h ▸ q
@@ -73,10 +106,20 @@ theorem Walk.length_copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h :
     (q.copy_start h).length = q.length := by
   subst h; rfl
 
+-- The support of a copy start is the same support
+theorem Walk.support_copy_start {G : Digraph V} {a b w : V} (q : Walk G a w) (h : a = b) :
+  ∀ x ∈ (q.copy_start h).support, x ∈ q.support := by
+  subst h; simp [Walk.copy_start]
+
 -- A copy with ending vertex has the same length
 theorem Walk.length_copy_end {G : Digraph V} {a b w : V} (q : Walk G w a) (h : a = b) :
     (q.copy_end h).length = q.length := by
   subst h; rfl
+
+-- The support of a copy end is the same support
+theorem Walk.support_copy_end {G : Digraph V} {a b w : V} (q : Walk G w a) (h : a = b) :
+  ∀ x ∈ (q.copy_end h).support, x ∈ q.support := by
+  subst h; simp [Walk.copy_end]
 
 -- Extract indices of duplicate nodes on path
 theorem Walk.exists_duplicate {G : Digraph V} {u v : V} (p : Walk G u v)
@@ -101,7 +144,7 @@ theorem Walk.exists_duplicate {G : Digraph V} {u v : V} (p : Walk G u v)
 
 -- For a given walk that isn't a path, there exists a shorter walk
 theorem Walk.exists_shorter {G : Digraph V} {u v : V} (p : Walk G u v)
-    (hp : ¬ p.IsPath) : ∃ q : Walk G u v, q.length < p.length := by
+    (hp : ¬ p.IsPath) : ∃ q : Walk G u v, q.length < p.length ∧ ∀ x ∈ q.support, x ∈ p.support := by
   induction p with
   | nil u =>
     -- A walk of length 0 is always a path, so it is absurd
@@ -146,11 +189,21 @@ theorem Walk.exists_shorter {G : Digraph V} {u v : V} (p : Walk G u v)
       -- Reconstruct a subpath from u to w
       let q := Walk.cons h subq
 
-      -- Show that q.length < p.length
       refine ⟨q, ?_⟩
-      unfold q
+      constructor
+      · -- Show that q.length < p.length
+        unfold q
 
-      simp [Walk.length, hsubq]
+        simp [Walk.length, hsubq]
+      · intro x hx
+        simp only [q, Walk.support] at hx
+        simp only [Walk.support]
+        cases hx
+        · grind
+        · let ⟨hsubqlen, hsubqsup⟩ := hsubq
+          rename_i hxs
+          simp only [List.mem_cons]
+          exact Or.inr (hsubqsup x hxs)
 
     | ⟨0, _⟩ =>
       simp only [Walk.support] at heq
@@ -169,12 +222,17 @@ theorem Walk.exists_shorter {G : Digraph V} {u v : V} (p : Walk G u v)
         unfold q
         simp [Walk.length_subwalk]
 
-      omega
+      constructor
+      · omega
+      · intro x hx
+        simp only [Walk.support] at hx
+        let hxq := Walk.support_copy_start q heq'.symm x hx
+        exact Walk.support_subwalk (cons h p) b x hxq
 
 -- If there is a walk from u to v, then there exists
 --   a path from u to v.
 theorem Walk.exists_isPath {G : Digraph V} {u v : V} (p : Walk G u v)
-  : ∃ (p' : Walk G u v), p'.IsPath
+  : ∃ (p' : Walk G u v), p'.IsPath ∧ ∀ x ∈ p'.support, x ∈ p.support
   := by
     generalize h_length : p.length = n
     -- Prove existence of path by strong induction
@@ -183,12 +241,22 @@ theorem Walk.exists_isPath {G : Digraph V} {u v : V} (p : Walk G u v)
     | ind n ih =>
       by_cases hp : p.IsPath
       · -- If p is already a path, then trivial
-        exact ⟨p, hp⟩
+        have hps : ∀ x ∈ p.support, x ∈ p.support := by
+          intro x hx
+          exact hx
+        exact ⟨p, hp, hps⟩
       · -- If p isn't a path, then there exists a
         --   shorter path. Use strong induction on
         --   that shorter path.
-        obtain ⟨q, hq⟩ := p.exists_shorter hp
+        obtain ⟨q, hq, hqs⟩ := p.exists_shorter hp
         rw [h_length] at hq
-        exact ih q.length hq q rfl
+        let ⟨r, hr, hrqs⟩ := ih q.length hq q rfl
+
+        have hrs : ∀ x ∈ r.support, x ∈ p.support := by
+          intro x hrx
+          let hqx := hrqs x hrx
+          exact hqs x hqx
+
+        exact ⟨r, hr, hrs⟩
 
 end VirtualTree
