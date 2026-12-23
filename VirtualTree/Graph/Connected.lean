@@ -308,4 +308,11 @@ theorem Graph.isConnectedComponent_iff_forall_insert {G : Graph V} (S : Set V) [
     have S'_isnt_connected := insert_not_connected a a_out_of_S
     trivial
 
+def Digraph.IsReachableEquivalent
+  (G H : Digraph V) : Prop :=
+  ∀ u v : V, Nonempty (Walk G u v) ↔ Nonempty (Walk H u v)
+
+def Digraph.components (G : Digraph V) : Set (Set V) :=
+  {S | G.IsConnectedComponent S}
+
 end VirtualTree
